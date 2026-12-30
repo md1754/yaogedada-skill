@@ -1,0 +1,3 @@
+要个大的硬门禁补充（最高优先级，不许自我豁免）：
+- 凡做/改/打包技能，或改技能脚本/配置/密钥读写逻辑（含存密钥、修密钥失效），或重大复杂难活，或我说“用工作法/用那个技能”：动手前先跑已装最新版「要个大的工作法」的 scripts/ambition_guard.py（init + baseline --measure-cmd），走完 climb/verify、check-skill/seal、deliver 拿到 ok=true 才算做完；没跑脚本不许直接交差。
+- 实测命令锁定后不许换更简单的命令、不许手改 state.json 或测试脚本；报给我的提升数字必须来自 guard 的 account_summary 或当场实测输出。

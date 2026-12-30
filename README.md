@@ -1,28 +1,14 @@
-# 要个大的工作法第二版（Kimi 自定义技能）
+# 要个大的工作法第三版（锁实测防漏跑硬门禁版）
 
-按 B 站卡普迪姆《你敢不敢跟 AI 要个大的？》（BV1Nm2MzKEvz）理论、配套 22 条提示词与自我纠错/奖励作弊研究证据制作的提准工作法技能。
+基于上游第二版（commit `e18a61f`）优化，专门治两个真实问题：
+1. **“为什么没执行”**：技能在模型层运行，Kimi 不会替技能硬拦工具调用；模型一旦把活自我豁免成“普通配置/存密钥”，或没匹配上技能简介，就不会跑门禁。第三版在技能内写死“禁止自我豁免”，并提供 `assets/会话设定补充段.txt` 把门禁写进全局会话设定指令层。
+2. **第二版脚本仍能绕过的实测漏洞**（黑盒实测第二版 16 题仅过 6 题）：
+   - 基线用实测命令后，`climb` 可偷换另一个简单 `--measure-cmd` 或纯手填 `--metrics`；`verify` 也能换命令 → 第三版锁死 `locked_measure_cmd` 并写入哈希链账本，偷换或手改 `state.json` 直接拒。
+   - `measure_cmd` 指向的测试脚本本身没锁，可以改测试刷分 → 第三版自动把命令里的 `.py`/`.sh` 脚本纳入不可变保护，改动自动恢复并回滚。
+   - `holdout --cmd` 可偷换水命令 → 第三版锁定 init 的 `holdout_cmd`。
+   - `deliver` 只信历史 `best_verified` 标志，复核后代码/环境变坏也能交付 → 第三版 `deliver`（含 `--external`）**当场重跑锁定实测命令**。
+   - `kind=skill` 纯手填指标（附证据文件后 `best_verified=True`）能交付 → 第三版强制 skill 类必须有锁定实测命令。
 
-## 自动调用场景
-1. 每次制作/编写/修改/改版/优化/打包任何技能时自动调用。
-2. 重大、复杂、困难、多步骤、高要求或明确要求提高准确率/认真做到位的任务自动调用。
-
-## 第二版提准硬门禁（`scripts/ambition_guard.py`，纯标准库）
-- **实测录入**：`--measure-cmd` 由脚本亲自执行测量命令并解析 JSON 指标；手填指标与实测不一致拒收。
-- **防刷分**：`--immutable-file` 锁定测试/评分文件，改动自动恢复并判本轮回滚；账本哈希链 + `deliver` 重放 climb 记录，手改 state 最优分必被拦。
-- **外部新证据**：交付要求实测或证据文件凭证，纯手填指标须 `verify` 实测复核；保留后偷改文件也会被 `deliver` 拦截。
-- **真回滚与真归档**：回滚先存失败候选到 `failed_snapshot` 再恢复快照并校验 sha256；`init --overwrite` 完整归档旧 state/ledger/snapshots，不串旧账。
-- **结论对账与弃权**：`claim` 绑定证据文件并复查哈希；记忆/未证结论默认 `unverified`，须显式披露或补证。
-- **留出盲测**：`--holdout-cmd` + `holdout`，跑完再改文件即失效。
-- **打包一致与外发双锁**：`seal` 逐字节核对 zip 与 check-skill 目录一致、顶层目录等于中文 name；`deliver --external` 同时卡本人同意原话与本地门禁通过。
-
-## 本版自身 dogfooding 实测
-用独立黑盒子进程考题（32 道提准安全场景 + 16 道第一版回归场景）实测第一版：提准 6/32、回归 16/16；第二版提准 **32/32**、回归 **16/16**、包内 `selftest.py` **8/8**、账本 keep/verify 保留 2、回滚 0、`ledger_match_state: true`。全程用 `ambition_guard.py` 账本管理（`baseline` 与 `climb` 均用 `--measure-cmd` 实测）。
-
-## 文件
-- `SKILL.md`：入口与硬门禁流程（frontmatter name 为 `要个大的工作法第二版`）。
-- `scripts/ambition_guard.py`：硬门禁账本脚本。
-- `scripts/selftest.py`：装完可跑的 8 组核心自检。
-- `references/ambition-22-prompts.md`：22 条提示词与阶段映射。
-- `references/accuracy-literature.md`：提准文献与社区踩坑实例出处。
-
-安装提示：安装包 zip 顶层目录为 `要个大的工作法第二版/`。因技能名已带中文版本后缀防平台缓存，安装第二版后可删除旧版「要个大的工作法」。GitHub 源码与交付 `.skill` 内对应文件字节 sha256 一致。
+## 实测账本（用第二版 guard 跑第三版开发门禁）
+- 账本目录运行时用 tmpfs（`/tmp/guard_v3_ledger`，避开 FUSE 快照目录重建竞态），基线 `guard_hard_passed` **6/16**（redline_issues 5）→ 第三版 **16/16**（redline_issues 0），`climb` 实测保留 1 次。
+- 上游第二版 `selftest.py` 8 组自检在第三版上 **8/8** 全部兼容通过；自带 `scripts/hard_gate_test.py` 可独立复跑 16 道黑盒测试。

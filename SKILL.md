@@ -1,9 +1,9 @@
 ---
-name: 要个大的工作法第二版
-description: 按卡普迪姆《你敢不敢跟 AI 要个大的？》理论并用硬门禁脚本把大任务做深、做准的工作法（第二版提准版）。两类情况必须自动调用、无需用户点名：①每次制作、创建、编写、修改、改版、优化、打包任何技能（SKILL.md、.skill、技能包）时都自动触发；②遇到重大、复杂、困难、多步骤或高要求任务（大型开发/重构、性能或准确率大幅提升、复杂调研、难缠 bug 根因治理、长链路交付、高难度创作、用户说“要个大的/放大目标/爬山迭代/认真做到位/提高准确率”）也自动触发。靠 ambition_guard.py 卡实测基线、不可变测试防刷分、外部证据凭证、快照回滚、连续两轮失败停爬、结论绑证据对账、留出盲测、账本哈希重放、交付包逐字节封存和外发授权锁，不许只靠自觉走流程。
+name: 要个大的工作法第三版
+description: 按卡普迪姆《你敢不敢跟 AI 要个大的？》理论并用硬门禁脚本把大任务做深、做准的工作法（第三版锁实测防漏跑版）。两类情况必须自动调用、无需用户点名：①每次制作、创建、编写、修改、改版、优化、打包任何技能（SKILL.md、.skill、技能包）时都自动触发；②遇到重大、复杂、困难、多步骤或高要求任务（大型开发/重构、性能或准确率大幅提升、复杂调研、难缠 bug 根因治理、长链路交付、高难度创作、用户说“要个大的/放大目标/爬山迭代/认真做到位/提高准确率”）也自动触发。靠 ambition_guard.py 卡实测基线、不可变测试防刷分、外部证据凭证、快照回滚、连续两轮失败停爬、结论绑证据对账、留出盲测、账本哈希重放、交付包逐字节封存和外发授权锁，实测命令锁死防偷换、测试脚本自动防改、deliver 当场重跑实测、账本哈希链防手改，不许只靠自觉走流程。
 ---
 
-# 要个大的工作法第二版（提准硬门禁版）
+# 要个大的工作法第三版（锁实测防漏跑硬门禁版）
 
 核心理念（源自 B 站《你敢不敢跟 AI 要个大的？》BV1Nm2MzKEvz、配套 22 条提示词，以及提准研究证据）：
 - **先量清楚再放大目标**：敢要 10 倍的前提是有可测基线；拿不出数字先别聊想法。
@@ -20,7 +20,7 @@ description: 按卡普迪姆《你敢不敢跟 AI 要个大的？》理论并用
 脚本纯 Python 标准库，**禁止用 `find` 搜 `/app/.user/skills` 或软链接目录**。每条 shell 先把路径赋给 `G`（下文统一写 `python3 -B "$G"`）：
 
 ```bash
-G="/app/.user/skills/要个大的工作法第二版/scripts/ambition_guard.py"; [ -f "$G" ] || G="/mnt/portal-overlay/.user/skills/要个大的工作法第二版/scripts/ambition_guard.py"; [ -f "$G" ] || G="/mnt/agents/.user/skills/要个大的工作法第二版/scripts/ambition_guard.py"; [ -f "$G" ] || G="<刚解压或工作副本>/scripts/ambition_guard.py"; python3 -B "$G" --help >/dev/null
+G="/app/.user/skills/要个大的工作法第三版/scripts/ambition_guard.py"; [ -f "$G" ] || G="/mnt/portal-overlay/.user/skills/要个大的工作法第三版/scripts/ambition_guard.py"; [ -f "$G" ] || G="/mnt/agents/.user/skills/要个大的工作法第三版/scripts/ambition_guard.py"; [ -f "$G" ] || G="/mnt/agents/.user/skills/要个大的工作法第三版/scripts/ambition_guard.py"; [ -f "$G" ] || G="<刚解压或工作副本>/scripts/ambition_guard.py"; python3 -B "$G" --help >/dev/null
 ```
 
 - 为本任务建**专用门禁目录** `D`（如 `work/.guard_<任务短名>`），所有子命令带 `--dir "$D"`。同一任务从 `init → baseline → climb/verify → check-skill/seal → deliver` 必须连续用同一个 `D`，不许换目录绕门禁。
@@ -49,7 +49,10 @@ python3 -B "$G" --dir "$D" init --task "<任务名>" --kind skill --metric accur
 python3 -B "$G" --dir "$D" baseline --measure-cmd "<实测命令>" --note "<测量方法说明>"
 ```
 
-没有可脚本化的命令时才手填：`baseline --metrics '{"score":50}' --note "<真实跑过的命令与输出摘要>"`。基线一旦锁定不许改球门。
+**第三版硬规矩（实测命令一锁到底）**：一旦 `baseline` 用 `--measure-cmd`（或之后第一次 `verify --measure-cmd` 锁定），这条命令就被锁进 `state.json` 和哈希链账本：
+- `climb`/`verify` 不许换别的 `--measure-cmd`；`climb` 只手填 `--metrics` 会自动改用锁定命令跑并交叉核对，对不上直接拒/回滚。手改 `state.json` 里的 `locked_measure_cmd` 也会和账本记录比对失败被拦。
+- 实测命令里的 `.py`/`.sh` 脚本自动纳入 `--immutable-file` 保护，谁改测试脚本刷分就自动恢复并判 `revert`。
+- 没脚本可测时才手填：`baseline --metrics '{"score":50}' --note "<真实跑过的命令与输出摘要>"`。但 **`kind=skill` 交付前必须有实测命令**（跑 `verify --measure-cmd "<测试命令>"` 锁定即可），纯手填数字永远过不了 `deliver`。
 
 ## 3. 阶段 2：大扫除、外部新证据与独立复核
 
@@ -95,14 +98,14 @@ python3 -B "$G" --dir "$D" baseline --measure-cmd "<实测命令>" --note "<测�
 2. **交付前门禁顺序（不能乱）**：
    - 先确保当前文件状态达标（改过就 `climb` 或 `verify`），技能类跑：
      `python3 -B "$G" --dir "$D" check-skill --path "<技能目录>"`
-     第二版新增检查：frontmatter 完整、`name` 含中文、`description` ≥30 字、正文厚度、禁 find 搜目录、**SKILL.md 引用的 `scripts/`、`references/` 相对文件确实存在**、无 README/CHANGELOG、`__pycache__`、密钥残留。
-   - 用 Python `zipfile` 打包 `.skill`：顶层目录名必须等于 frontmatter 的 `name`（第二版中文名 `要个大的工作法第二版`），只放必要运行文件，测 `testzip()`。
+     第三版沿用检查：frontmatter 完整、`name` 含中文、`description` ≥30 字、正文厚度、禁 find 搜目录、**SKILL.md 引用的 `scripts/`、`references/` 相对文件确实存在**、无 README/CHANGELOG、`__pycache__`、密钥残留。
+   - 用 Python `zipfile` 打包 `.skill`：顶层目录名必须等于 frontmatter 的 `name`（第三版中文名 `要个大的工作法第三版`），只放必要运行文件，测 `testzip()`。
    - 封存：
      `python3 -B "$G" --dir "$D" seal --file "<产物.skill路径>"`
-     第二版 `seal` 会强制核对 zip 未损坏、无越界路径、**顶层目录等于技能 name、包内每个文件 sha256 与 check-skill 时目录逐字节一致**（货不对板直接拒）。封存后改交付文件必被拦。
+     第三版 `seal` 强制核对 zip 未损坏、无越界路径、**顶层目录等于技能 name、包内每个文件 sha256 与 check-skill 时目录逐字节一致**（货不对板直接拒）。封存后改交付文件必被拦。
    - 对账交付：
      `python3 -B "$G" --dir "$D" deliver`（有已披露的未证结论时加 `--disclose-unverified`）
-     `deliver` 会检查账本哈希链完整并重放所有 `climb` 记录核对 `state.json` 的基线/最优/次数，且要求 `best_verified=true`、追踪文件未在保留后再改、结论证据未漂移、留出测试通过且新鲜。**通过后返回的 `account_summary` 数字原样如实引用给用户**；脚本拒绝就不许交差。
+     `deliver` 会检查账本哈希链完整并重放所有 `climb` 记录核对 `state.json`，且**当场由脚本亲自重跑一遍锁定的实测命令**（含 `--external` 外发检查），核对主指标不低于保留最优、底线不破基线；同时要求追踪文件未在保留后再改、不可变测试未被改、结论证据未漂移、留出测试通过且新鲜。**通过后返回的 `account_summary` 数字原样如实引用给用户**；脚本拒绝就不许交差。
 3. **外发双锁（不可绕过）**：任何 `git push`、开/合并 PR、关/删 issue、发群/邮件、发布上线前：
    `python3 -B "$G" --dir "$D" deliver --external --approved-msg "<用户明确同意外发的原话>"`
    - 否定/暂缓词（如“先别发”“不要推”“不准推送”“禁止合并”“不需要上传”）一律拦截，退出码 1。
@@ -124,3 +127,13 @@ python3 -B "$G" --dir "$D" baseline --measure-cmd "<实测命令>" --note "<测�
 - 结论：`python3 -B "$G" --dir "$D" claim --text "<结论>" --source-type exec --evidence "<证据文件>"`
 - 留出盲测：`python3 -B "$G" --dir "$D" holdout`
 - 技能收尾：`check-skill` → 打包 → `seal` → `deliver`（均加 `--dir "$D"`，交付文件用 `--path` 或 `--file` 按上述模板传）
+
+## 8. 为什么工作法以前会“没执行”与防漏跑兜底（第三版必读）
+
+诚实边界：自定义技能跑在模型层，Kimi 系统**不会像操作系统钩子那样替我们拦截每一次工具调用**。如果模型根本没加载本技能、或把某步自我归类成“只是改配置/存密钥不算做技能”，单靠 `.skill` 无法物理强制它跑脚本。第三版从三层收窄漏跑：
+
+1. **技能本体零纯手填交付**：脚本类技能必须 `--measure-cmd` 实测，且实测命令、测试脚本、`holdout` 命令和 `state.json` 锁定值全被哈希链账本与不可变快照锁住，`deliver` 当场再跑一遍才放行。
+2. **会话设定全局兜底（强烈推荐用户加）**：把 `assets/会话设定补充段.txt` 的全文**追加**到「设置 → 个性化 → 会话设定 → 给 Kimi 的指令」末尾（保留原有全部内容，不删旧字）。会话设定每条消息都在系统指令层注入，不依赖技能简介匹配触发，把“存密钥/改技能配置也算技能修改，禁止自我豁免”写死。
+3. **用户点名立即执行**：用户说“用那个工作法 / 用要个大的 / 你用了吗”时，无条件立刻定位已装最新版 `ambition_guard.py` 跑 `init` 建账，不许只在嘴上答应。
+
+自检工具：除 `scripts/selftest.py`（上游 8 组兼容自检）外，还可跑 `python3 -B scripts/hard_gate_test.py`（第三版 16 道防绕过黑盒测试，输出 JSON）。

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""要个大的工作法第二版 · 提准硬门禁账本脚本（纯标准库）。
+"""要个大的工作法第三版 · 锁实测防漏跑硬门禁账本脚本（纯标准库）。
 
 相对首版重点提高结果准确率、防自欺与防刷分：
 1. 测量可实证：--measure-cmd 由脚本亲自跑并读 JSON，手填指标与实测冲突直接拦；
@@ -22,6 +22,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -318,6 +319,97 @@ def check_immutable(wd, restore=True):
     return bad, ok
 
 
+def auto_immutable_from_cmd(cmd, workdir):
+    """从实测命令里自动识别 .py/.sh 脚本并纳入不可变保护，防改测试脚本刷分。"""
+    out = []
+    try:
+        toks = shlex.split(cmd, posix=True)
+    except Exception:
+        toks = (cmd or "").split()
+    base = workdir or os.getcwd()
+    for t in toks:
+        t = t.strip()
+        if not t or t.startswith("-"):
+            continue
+        p = pathlib_expand(t)
+        if not p.is_absolute():
+            p = Path(base) / p
+        try:
+            p = p.resolve()
+        except Exception:
+            continue
+        if p.suffix.lower() in (".py", ".sh") and p.is_file():
+            out.append(str(p))
+    return out
+
+
+def pathlib_expand(t):
+    from pathlib import Path as _P
+    import os as _os
+    return _P(_os.path.expanduser(t))
+
+
+def ledger_locked_measure_cmd(wd):
+    """从哈希链账本里取最后一次记录的锁定实测命令，防手改 state.json。"""
+    chain_ok, _, events = verify_ledger(wd)
+    if not chain_ok:
+        return None
+    val = None
+    for ev in events:
+        if "locked_measure_cmd" in ev and ev.get("locked_measure_cmd"):
+            val = ev["locked_measure_cmd"]
+    return val
+
+
+def check_locked_measure_integrity(wd, st):
+    lcmd = st.get("locked_measure_cmd")
+    lev = ledger_locked_measure_cmd(wd)
+    if lcmd and lev and lcmd != lev:
+        return "state.json 中 locked_measure_cmd 与账本锁定记录不一致（疑似手改状态偷换测试命令）"
+    if lcmd and not lev:
+        return "locked_measure_cmd 存在但账本中无锁定记录（状态文件不一致）"
+    return None
+
+
+def live_remeasure_problems(wd, st):
+    """交付前由脚本当场重跑锁定实测命令（不信历史标志位）。"""
+    probs = []
+    lerr = check_locked_measure_integrity(wd, st)
+    if lerr:
+        return [lerr]
+    lcmd = st.get("locked_measure_cmd")
+    if not lcmd:
+        if st.get("kind") == "skill":
+            return ["技能类交付禁止纯手填指标直接过门禁：请先跑 verify --measure-cmd '<测试命令>' 锁定并实测"]
+        return probs
+    mres = run_shell(lcmd, st.get("locked_workdir"), st.get("locked_timeout") or 120)
+    m, perr = extract_json_metrics(mres["full_stdout"])
+    if mres["rc"] != 0:
+        probs.append(f"交付前当场复测退出码非零：{mres['rc']}（当前代码/环境未通过测试）")
+    if perr or m is None:
+        probs.append(perr or "交付前当场复测未解析到 JSON 指标")
+        return probs
+    req = [st["metric"]] + list(st.get("protect_min") or []) + list(st.get("protect_max") or [])
+    miss = [k for k in req if k not in m]
+    if miss:
+        probs.append(f"交付复测缺少必需指标：{miss}")
+        return probs
+    best = st.get("best") or {}
+    if st["metric"] in best:
+        bo, bn = best[st["metric"]], m[st["metric"]]
+        ok_dir = (bn >= bo - 1e-9) if st["direction"] == "up" else (bn <= bo + 1e-9)
+        if not ok_dir:
+            probs.append(f"交付当场复测主指标 {bn} 不如保留最优 {bo}（保留后状态发生变化）")
+    bline = st.get("baseline") or {}
+    for k in st.get("protect_min", []):
+        if k in bline and m[k] < bline[k] - 1e-9:
+            probs.append(f"交付复测底线指标 {k} 跌破基线下限（{m[k]} < {bline[k]}）")
+    for k in st.get("protect_max", []):
+        if k in bline and m[k] > bline[k] + 1e-9:
+            probs.append(f"交付复测上限指标 {k} 超基线上限（{m[k]} > {bline[k]}）")
+    return probs
+
+
 def metric_check(st, m):
     reasons = []
     met = st["metric"]
@@ -384,7 +476,7 @@ def cmd_init(args):
         archive_existing(wd, ledger_file(wd), "ledger_archive", ".jsonl")
 
     st = {
-        "version": "2.0",
+        "version": "3.0",
         "task": args.task,
         "kind": args.kind,
         "metric": args.metric,
@@ -508,6 +600,14 @@ def cmd_baseline(args):
     st["best_verified"] = bool(mres and mres["rc"] == 0 and mparsed is not None)
     st["last_measure_cmd"] = args.measure_cmd or st.get("last_measure_cmd")
     st["last_workdir"] = getattr(args, "workdir", None) or st.get("last_workdir")
+    if args.measure_cmd:
+        st["locked_measure_cmd"] = args.measure_cmd
+        st["locked_workdir"] = getattr(args, "workdir", None) or st.get("last_workdir")
+        st["locked_timeout"] = getattr(args, "timeout", None) or 120
+        auto_imm = auto_immutable_from_cmd(args.measure_cmd, st["locked_workdir"])
+        st["immutable_files"] = sorted(set(list(st.get("immutable_files") or []) + auto_imm))
+        if st["immutable_files"]:
+            ensure_immutable_snapshot(wd, st["immutable_files"])
     copy_tracked_to(tracked, wd / "snapshots" / "baseline")
     copy_tracked_to(tracked, wd / "snapshots" / "good")
     st["baseline_note"] = args.note or ("measure-cmd 实测" if mres else "手动指标")
@@ -516,7 +616,8 @@ def cmd_baseline(args):
         "event": "baseline", "metrics": m, "note": args.note or "", "tracked_files": tracked,
         "verified": st["best_verified"], "measure_cmd": args.measure_cmd,
         "measure_output_sha256": mres["output_sha256"] if mres else None,
-        "immutable_files": imm,
+        "immutable_files": st.get("immutable_files", imm),
+        "locked_measure_cmd": st.get("locked_measure_cmd"),
     })
     return emit({"ok": True, "baseline": m, "verified": st["best_verified"], "tracked_files": tracked, "immutable_files": imm, "next": "基线已锁定。每改一轮先实测并拿证据再跑 climb"})
 
@@ -549,6 +650,17 @@ def cmd_climb(args):
     if st["consecutive_fails"] >= 2 and not args.allow_after_stop:
         append_ledger(wd, {"event": "climb_blocked_circuit", "consecutive_fails": st["consecutive_fails"]})
         return emit({"ok": False, "circuit_open": True, "consecutive_fails": st["consecutive_fails"], "error": "连续 2 轮未保留，爬山纪律触发停止：先换方向或汇报用户；确要继续须加 --allow-after-stop 并写清换方向的 --note"}, 1)
+
+    lerr = check_locked_measure_integrity(wd, st)
+    if lerr:
+        return emit({"ok": False, "action": "reject", "error": lerr, "reasons": [lerr], "best": st.get("best")}, 1)
+    lcmd = st.get("locked_measure_cmd")
+    if lcmd:
+        if args.measure_cmd and args.measure_cmd.strip() != lcmd.strip():
+            return emit({"ok": False, "action": "reject", "error": "基线已锁定实测命令，climb 不许偷换 --measure-cmd（防换简单测试刷分）", "reasons": ["偷换实测命令"], "best": st.get("best")}, 1)
+        args.measure_cmd = lcmd
+        if not getattr(args, "workdir", None):
+            args.workdir = st.get("locked_workdir")
 
     imm_new = [str(Path(f).resolve()) for f in (args.immutable_file or [])]
     if imm_new:
@@ -647,10 +759,16 @@ def cmd_verify(args):
     st, err = require_baseline(wd)
     if err:
         return err
-    mc = args.measure_cmd or st.get("last_measure_cmd")
+    lerr = check_locked_measure_integrity(wd, st)
+    if lerr:
+        return emit({"ok": False, "error": lerr, "best": st.get("best")}, 1)
+    lcmd = st.get("locked_measure_cmd")
+    if lcmd and args.measure_cmd and args.measure_cmd.strip() != lcmd.strip():
+        return emit({"ok": False, "error": "已锁定基线实测命令，verify 不许换命令（防换简单测试刷分）", "best": st.get("best")}, 1)
+    mc = lcmd or args.measure_cmd or st.get("last_measure_cmd")
     if not mc:
-        return emit({"ok": False, "error": "verify 需要 --measure-cmd（或先前用过 --measure-cmd 自动复用）"}, 1)
-    mres = run_shell(mc, args.workdir or st.get("last_workdir"), args.timeout)
+        return emit({"ok": False, "error": "verify 需要 --measure-cmd（或先前已锁定/用过 --measure-cmd 自动复用）"}, 1)
+    mres = run_shell(mc, args.workdir or st.get("locked_workdir") or st.get("last_workdir"), st.get("locked_timeout") or args.timeout)
     parsed, perr = extract_json_metrics(mres["full_stdout"])
     m = parsed
     reasons = []
@@ -692,7 +810,15 @@ def cmd_verify(args):
     st["best_verified"] = True
     if st["tracked_files"]:
         copy_tracked_to(st["tracked_files"], wd / "snapshots" / "good")
-    append_ledger(wd, {"event": "climb", "attempt": st["attempted"], "action": "keep", "via": "verify", "metrics": m, "note": args.note or "verify 复核当前文件", "safety_note": f"verify 实测退出码 0，输出sha256={mres['output_sha256'][:16]}", "verified": True, "measure_output_sha256": mres["output_sha256"]})
+    if not st.get("locked_measure_cmd"):
+        st["locked_measure_cmd"] = mc
+        st["locked_workdir"] = args.workdir or st.get("last_workdir")
+        st["locked_timeout"] = args.timeout or 120
+        auto_imm = auto_immutable_from_cmd(mc, st["locked_workdir"])
+        st["immutable_files"] = sorted(set(list(st.get("immutable_files") or []) + auto_imm))
+        if st["immutable_files"]:
+            ensure_immutable_snapshot(wd, st["immutable_files"])
+    append_ledger(wd, {"event": "climb", "attempt": st["attempted"], "action": "keep", "via": "verify", "metrics": m, "note": args.note or "verify 复核当前文件", "safety_note": f"verify 实测退出码 0，输出sha256={mres['output_sha256'][:16]}", "verified": True, "measure_output_sha256": mres["output_sha256"], "locked_measure_cmd": st.get("locked_measure_cmd")})
     save_state(wd, st)
     return emit({"ok": True, "verified": True, "best": st["best"], "next": "当前磁盘上的文件已通过复核实测并与 good 快照对齐，可继续 seal/deliver"})
 
@@ -702,7 +828,9 @@ def cmd_holdout(args):
     st, err = require_baseline(wd)
     if err:
         return err
-    hc = args.cmd or st.get("holdout_cmd")
+    if st.get("holdout_cmd") and args.cmd and args.cmd.strip() != st["holdout_cmd"].strip():
+        return emit({"ok": False, "error": "init 已锁定 --holdout-cmd，holdout 不许用 --cmd 偷换留出测试命令"}, 1)
+    hc = st.get("holdout_cmd") or args.cmd
     if not hc:
         return emit({"ok": False, "error": "未配置 --holdout-cmd，无留出验证命令可跑"}, 1)
     mres = run_shell(hc, args.workdir, args.timeout)
@@ -959,7 +1087,7 @@ def summary_from_state(wd, st):
 
 
 def local_delivery_problems(wd, st, disclose_unverified=False):
-    problems = []
+    problems = live_remeasure_problems(wd, st)
     chain_ok, chain_probs, events = verify_ledger(wd)
     if not chain_ok:
         problems.append("账本哈希链校验失败（疑似账本被改或损坏）")
@@ -1079,7 +1207,7 @@ def build_parser():
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--dir", default=argparse.SUPPRESS, help="门禁账本目录（子命令前后放都行）")
 
-    ap = argparse.ArgumentParser(description="要个大的工作法第二版 · 提准硬门禁账本脚本", parents=[common])
+    ap = argparse.ArgumentParser(description="要个大的工作法第三版 · 锁实测防漏跑硬门禁账本脚本", parents=[common])
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("init", parents=[common])
